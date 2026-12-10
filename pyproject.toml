@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hoopvision"
+version = "0.1.0"
+description = "Basketball video to tactical map: RF-DETR detection, ByteTrack tracking, and a 2D court minimap."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "dany331x" }]
+keywords = ["computer-vision", "basketball", "object-detection", "tracking", "sports-analytics"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: Apache Software License",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+  "numpy>=1.26",
+  "opencv-python>=4.9",
+  "supervision>=0.25",
+  "trackers>=2.7",
+  "rfdetr>=1.0",
+  "gradio>=5.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.9"]
+
+[project.scripts]
+hoopvision = "hoopvision.cli:main"
+hoopvision-demo = "hoopvision.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hoopvision"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
