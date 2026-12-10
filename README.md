@@ -1,0 +1,196 @@
+# HoopVision
+
+**Basketball video → player tracking → tactical court map.**
+
+HoopVision reads a broadcast clip, finds the players and the ball, gives every
+player a stable ID, splits the two teams by jersey colour, and draws a top-down
+court map with trails. It runs on public COCO weights: no dataset, no API key,
+no labels to annotate.
+
+![HoopVision demo](assets/demo.gif)
+
+*Sample clip: 17 s, 1280×720. The bottom band shows the tactical map for the
+visible half court and live counts.*
+
+## What it does
+
+- **Detection** — RF-DETR Nano (Apache 2.0) with the public COCO weights.
+  Only `person` and `sports ball` detections are kept.
+- **Court filter** — a floor calibration removes spectators, the bench, and the
+  scorer's table before tracking.
+- **Tracking** — ByteTrack via the `trackers` package. Each player keeps an ID
+  through short occlusions.
+- **Teams** — torso colours in CIELAB, split with 2-means. No uniform labels.
+- **Tactical map** — the calibration projects feet into court metres (FIBA
+  28 × 15 m). The map shows the full court, the observed half highlighted,
+  player dots, IDs, and short trails.
+- **Dashboard** — a 1280 × 1020 MP4 with the clip on top and the map plus live
+  counts below. Written with FFmpeg and H.264.
+
+## Measured result
+
+Run on the bundled clip (509 frames, 1280×720, 30 fps) on an **NVIDIA RTX 4060
+8 GB**:
+
+| Metric | Result |
+| --- | --- |
+| Frames processed | 509 |
+| Time | 15.4 s |
+| End-to-end speed (detect + track + teams + render + encode) | **33 fps** |
+| Detector | RF-DETR Nano, FP32 PyTorch |
+| Output | 1280 × 1020 H.264 |
+
+That number is processing speed on this machine, not detector latency and not
+accuracy. The project has no labelled broadcast test set, so it makes no mAP
+claim. The sample map is calibrated by hand for this camera.
+
+## Quickstart
+
+Requirements: Python 3.10+, FFmpeg on `PATH`, and a CUDA GPU for real-time speed.
+CPU works but is slow. The first run downloads the RF-DETR weights (about 350 MB)
+into `~/.cache/roboflow/models`.
+
+```bash
+git clone https://github.com/dany331x/hoopvision.git
+cd hoopvision
+uv venv --python 3.11
+uv pip install -e .
+```
+
+Run the bundled clip:
+
+```bash
+hoopvision data/sample_canberra.mp4 -c data/sample_calibration.json
+```
+
+The result goes to `runs/sample_canberra_hoopvision.mp4`.
+
+Open the Gradio demo:
+
+```bash
+python -m hoopvision.app
+```
+
+The bundled clip uses its floor calibration. Uploaded clips run detection and
+tracking only, because a map needs a calibration for that camera.
+
+Useful flags:
+
+```text
+-c, --calibration   floor calibration JSON
+--confidence        detector threshold (default 0.35)
+--max-frames        stop after N frames, for a quick test
+--no-minimap        render tracking only
+-o, --output        output path
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Video frame] --> B[RF-DETR Nano]
+    B -->|person| C[Court filter]
+    B -->|sports ball| H[Ball marker]
+    C --> D[ByteTrack IDs]
+    C --> E[Jersey colour teams]
+    D --> F[Court calibration]
+    F --> G[Minimap with trails]
+    D --> I[Dashboard render]
+    E --> G
+    G --> I
+    H --> I
+    I --> J[H.264 MP4]
+```
+
+1. **Detect.** RF-DETR returns boxes in one pass, without NMS. The wrapper keeps
+   people and the ball, and rejects implausible ball boxes.
+2. **Filter.** A foot point that falls outside the calibrated floor is dropped.
+   A height check removes most people in the stands.
+3. **Track.** ByteTrack links boxes into IDs. Unconfirmed tracks are hidden.
+4. **Assign teams.** Torso crops feed a two-cluster k-means in CIELAB. The model
+   fits after a short warm-up and then labels every frame.
+5. **Map.** A homography from five floor landmarks turns feet into court metres.
+   Coordinates are clamped to the court, and the map keeps a short trail per ID.
+6. **Render.** The clip and the map are composed into one dashboard and streamed
+   to FFmpeg.
+
+## Calibration
+
+A calibration is a JSON file with image points and the court coordinates they
+represent, in metres:
+
+```json
+{
+  "name": "my-camera",
+  "image_points": [[470, 480], [470, 415], [470, 615], [1000, 420], [1040, 630]],
+  "court_points": [[14.0, 7.5], [14.0, 15.0], [14.0, 0.0], [28.0, 15.0], [28.0, 0.0]]
+}
+```
+
+- `image_points` are pixels in the video, for any frame while the camera is still.
+- `court_points` are the same landmarks in court metres. `x` runs from 0 at the
+  left baseline to 28 at the right baseline. `y` runs from 0 at the near
+  sideline to 15 at the far sideline.
+- Four points are the minimum. Five or more points are averaged, which reduces
+  the effect of a single sloppy click.
+
+The bundled file uses the centre circle, the free-throw circle, and both ends of
+the visible baseline. Any fixed camera works; a panning camera needs one
+calibration per shot, which this version does not do.
+
+## Project layout
+
+```text
+src/hoopvision/
+  app.py        Gradio demo
+  cli.py        command line entry point
+  config.py     pipeline settings
+  court.py      calibration, homography, court filter
+  detector.py   RF-DETR wrapper
+  minimap.py    court drawing, dots, trails
+  pipeline.py   frame loop and output
+  render.py     boxes, ball, HUD, dashboard
+  teams.py      jersey colour clustering
+  tracker.py    ByteTrack wrapper
+  video.py      FFmpeg writer
+tests/          unit tests for the geometry, teams, map, and config
+data/           sample clip, calibration, attribution
+assets/         demo GIF and poster
+```
+
+## Checks
+
+```bash
+pytest
+ruff check src tests
+```
+
+The tests cover the homography, the floor filter, team clustering, the minimap,
+and config validation. They do not download model weights, so they run in about
+one second.
+
+## Limits
+
+- The calibration is per camera and made by hand. A wrong point moves the whole
+  map.
+- Jersey colour clustering splits two kits. Referees in dark shirts often join
+  the dark team, and similar kits can swap labels.
+- Detection misses happen in crowds and when players overlap. The ball is small,
+  so ball detections are intermittent; false positives are filtered by size and
+  by distance to the nearest player.
+- The map shows the full court, but only the calibrated, visible area receives
+  dots.
+- No pose, jersey OCR, possession, or shot detection yet.
+
+## License and credits
+
+Code and project assets: [Apache License 2.0](LICENSE).
+
+The sample clip is **CC BY-SA 3.0**, by LauraHale, from Wikimedia Commons. It is
+trimmed and re-encoded; the demo GIF is an adaptation. See
+[data/ATTRIBUTION.md](data/ATTRIBUTION.md).
+
+- [RF-DETR](https://github.com/roboflow/rf-detr) — detector and weights (Apache 2.0).
+- [ByteTrack](https://github.com/FoundationVision/ByteTrack) — tracking method.
+  The runnable implementation comes from the `trackers` package.
+- [OpenCV](https://opencv.org/) — geometry and drawing.
