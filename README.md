@@ -43,12 +43,12 @@ That number is processing speed on this machine, not detector latency and not
 accuracy. The project has no labelled broadcast test set, so it makes no mAP
 claim. The sample map is calibrated by hand for this camera.
 
-A batch check ran the pipeline over **30 full high-school games** from the
-Internet Archive (Attleboro High School, CC BY-NC-ND 3.0), one 12 s segment per
-game, 300 frames each: **9,000 frames, 30 of 30 clips processed, no errors,
-86 fps mean** on 640×360 and 854×480 footage. The source games are not
-redistributed, and they have no court calibration, so this check exercises
-detection, tracking, team colours, and encoding, not the map.
+A batch check ran the pipeline over **30 recordings of high-school games** from
+the Internet Archive (Attleboro High School, CC BY-NC-ND 3.0), one 12 s segment
+per recording, 300 frames each: **9,000 frames, 30 of 30 clips processed, no
+errors, 86 fps mean** on 640×360, 854×480, and 640×480 footage. The source
+videos are not redistributed, and they have no court calibration, so this check
+exercises detection, tracking, team colours, and encoding, not the map.
 
 ## Quickstart
 
@@ -189,6 +189,9 @@ each clip, prints one line per clip, and writes `runs/batch/report.json`:
 ```bash
 hoopvision-batch clips/ --max-frames 300
 ```
+
+Add `-c calibration.json` when every clip comes from the same fixed camera. The
+batch then draws the map and dashboard as well as the tracking boxes.
 
 ## Limits
 

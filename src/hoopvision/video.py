@@ -20,6 +20,18 @@ def probe_fps(path: str | Path) -> float:
     return fps if fps > 0 else 30.0
 
 
+def probe_size(path: str | Path) -> tuple[int, int]:
+    """Read a video's frame width and height in pixels."""
+    capture = cv2.VideoCapture(str(path))
+    try:
+        return (
+            int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+            int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+        )
+    finally:
+        capture.release()
+
+
 class FFmpegWriter:
     """Stream BGR frames to an H.264 MP4 file."""
 

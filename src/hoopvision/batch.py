@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import cv2
-
 from .config import PipelineConfig
+from .court import CourtCalibration
 from .pipeline import BasketballPipeline
+from .video import probe_size
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,21 +28,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--pattern", default="*.mp4", help="glob for clip files (default: *.mp4)")
     parser.add_argument(
-        "--max-frames", type=int, default=300, help="frames per clip (default: 300)"
+        "-c",
+        "--calibration",
+        help="court calibration JSON for clips from one fixed camera; adds the map",
     )
+    parser.add_argument("--max-frames", type=int, default=300, help="frames per clip (default: 300)")
     parser.add_argument("--confidence", type=float, default=0.35, help="detector threshold")
     return parser
-
-
-def clip_size(path: Path) -> tuple[int, int]:
-    capture = cv2.VideoCapture(str(path))
-    try:
-        return (
-            int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
-            int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-        )
-    finally:
-        capture.release()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,18 +48,33 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: no clips match {args.pattern} in {folder}", file=sys.stderr)
         return 2
 
+    calibration = None
+    if args.calibration:
+        try:
+            calibration = CourtCalibration.from_file(args.calibration)
+        except (OSError, ValueError) as error:
+            print(f"error: bad calibration: {error}", file=sys.stderr)
+            return 2
+
     out_dir = Path(args.output)
     out_dir.mkdir(parents=True, exist_ok=True)
     pipeline = BasketballPipeline(
-        PipelineConfig(confidence=args.confidence, max_frames=args.max_frames, minimap=False)
+        PipelineConfig(
+            confidence=args.confidence,
+            max_frames=args.max_frames,
+            minimap=calibration is not None,
+        )
     )
 
     rows: list[dict[str, Any]] = []
     for number, clip in enumerate(clips, 1):
-        width, height = clip_size(clip)
-        row: dict[str, Any] = {"clip": clip.name, "width": width, "height": height}
+        row: dict[str, Any] = {"clip": clip.name}
         try:
-            stats = pipeline.run(clip, out_dir / f"{clip.stem}_tracked.mp4")
+            width, height = probe_size(clip)
+            row.update(width=width, height=height)
+            stats = pipeline.run(
+                clip, out_dir / f"{clip.stem}_tracked.mp4", calibration=calibration
+            )
         except Exception as error:  # noqa: BLE001 - one bad clip must not stop the batch
             row["error"] = f"{type(error).__name__}: {error}"
             print(f"[{number}/{len(clips)}] {clip.name}: FAILED {row['error']}")
@@ -96,8 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     if done:
         frames = sum(int(row["frames"]) for row in done)
         seconds = sum(float(row["seconds"]) for row in done)
-        print(f"frames   {frames}")
-        print(f"speed    {frames / seconds:.1f} fps mean over {len(done)} clips")
+        label = "clip" if len(done) == 1 else "clips"
+        print(f"speed    {frames / seconds:.1f} fps mean over {len(done)} {label}")
     print(f"report   {report}")
     return 0 if len(done) == len(rows) else 1
 
