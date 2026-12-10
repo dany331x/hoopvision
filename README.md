@@ -43,6 +43,13 @@ That number is processing speed on this machine, not detector latency and not
 accuracy. The project has no labelled broadcast test set, so it makes no mAP
 claim. The sample map is calibrated by hand for this camera.
 
+A batch check ran the pipeline over **30 full high-school games** from the
+Internet Archive (Attleboro High School, CC BY-NC-ND 3.0), one 12 s segment per
+game, 300 frames each: **9,000 frames, 30 of 30 clips processed, no errors,
+86 fps mean** on 640×360 and 854×480 footage. The source games are not
+redistributed, and they have no court calibration, so this check exercises
+detection, tracking, team colours, and encoding, not the map.
+
 ## Quickstart
 
 Requirements: Python 3.10+, FFmpeg on `PATH`, and a CUDA GPU for real-time speed.
@@ -149,6 +156,7 @@ needs one calibration per shot, which this version does not do.
 ```text
 src/hoopvision/
   app.py        Gradio demo
+  batch.py      run a folder of clips, one report
   cli.py        command line entry point
   config.py     pipeline settings
   court.py      calibration, homography, court filter
@@ -174,6 +182,13 @@ ruff check src tests
 The tests cover the homography, the floor filter, team clustering, the minimap,
 and config validation. They do not download model weights, so they run in about
 one second.
+
+To check a folder of games in one pass, run the batch entry point. It processes
+each clip, prints one line per clip, and writes `runs/batch/report.json`:
+
+```bash
+hoopvision-batch clips/ --max-frames 300
+```
 
 ## Limits
 

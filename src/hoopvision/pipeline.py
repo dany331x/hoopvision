@@ -31,6 +31,7 @@ class RunStats:
     seconds: float
     fps: float
     players: int
+    players_mean: float
     team_a: int
     team_b: int
     output: str
@@ -80,6 +81,7 @@ class BasketballPipeline:
         frame_index = 0
         team_labels: list[int] = []
         on_court = 0
+        player_total = 0
 
         out_height = height + (minimap.height if minimap is not None else 0)
         with FFmpegWriter(output, width, out_height, fps) as writer:
@@ -140,6 +142,7 @@ class BasketballPipeline:
                     on_court = len(spots)
                 else:
                     on_court = len(tracked)
+                player_total += on_court
 
                 current_fps = (frame_index + 1) / max(1e-6, time.perf_counter() - start)
                 position = "on court" if calibration is not None else "in frame"
@@ -173,6 +176,7 @@ class BasketballPipeline:
             seconds=round(seconds, 2),
             fps=round(frame_index / seconds, 1) if seconds else 0.0,
             players=on_court,
+            players_mean=round(player_total / frame_index, 2) if frame_index else 0.0,
             team_a=counts["team_a"],
             team_b=counts["team_b"],
             output=output,
