@@ -3,6 +3,10 @@
 The classifier samples the torso of every tracked player during a warm-up
 window, then splits those colours into two clusters. A light k-means is
 enough because the camera sees two uniform sets.
+
+Only a small grid of torso pixels is converted to CIELAB. A full torso crop is
+about 40x more pixels for the same mean colour, so this drops the cost of a
+frame from a few milliseconds to a fraction of one.
 """
 
 from __future__ import annotations
@@ -18,6 +22,9 @@ TEAM_COLORS = (
     (133, 37, 247),  # magenta (BGR)
 )
 UNKNOWN_COLOR = (200, 200, 200)
+
+# Pixels sampled from each torso; 48 keeps the mean stable and the cost flat.
+SAMPLE_PIXELS = 48
 
 
 def _torso_crop(frame: np.ndarray, box: np.ndarray) -> np.ndarray | None:
@@ -36,11 +43,16 @@ def _torso_crop(frame: np.ndarray, box: np.ndarray) -> np.ndarray | None:
 
 
 def _mean_lab(crop: np.ndarray) -> np.ndarray | None:
-    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+    rows, cols = crop.shape[:2]
+    step = max(1, int(np.sqrt(rows * cols / SAMPLE_PIXELS)))
+    small = np.ascontiguousarray(crop[::step, ::step])
+    if small.size < 3:
+        return None
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
     brightness = lab[:, 0]
     saturation = np.linalg.norm(lab[:, 1:] - 128.0, axis=1)
     keep = (brightness > 35) & (brightness < 235) & (saturation > 8)
-    if keep.sum() < 12:
+    if keep.sum() < 6:
         return None
     return lab[keep].mean(axis=0)
 

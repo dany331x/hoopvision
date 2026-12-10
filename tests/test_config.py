@@ -17,3 +17,15 @@ def test_bad_confidence(confidence):
 def test_bad_max_frames():
     with pytest.raises(ValueError):
         PipelineConfig(max_frames=0).validated()
+
+
+def test_bad_stride_and_batch():
+    with pytest.raises(ValueError):
+        PipelineConfig(stride=0).validated()
+    with pytest.raises(ValueError):
+        PipelineConfig(batch=0).validated()
+
+
+def test_minimap_floor_size():
+    with pytest.raises(ValueError):
+        PipelineConfig(minimap_width=100).validated()

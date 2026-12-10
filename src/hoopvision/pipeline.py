@@ -2,27 +2,20 @@
 
 from __future__ import annotations
 
+import queue
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from .analyzer import FrameAnalyzer
 from .config import PipelineConfig
-from .court import (
-    CourtCalibration,
-    clamp_to_court,
-    foot_point,
-    on_court_mask,
-    plausible_person_mask,
-)
-from .detector import Detector
-from .minimap import CourtMinimap, MapPlayer
-from .render import build_dashboard, draw_ball, draw_hud, draw_players
-from .teams import TeamClassifier, count_teams
-from .video import FFmpegWriter
+from .court import CourtCalibration
+from .video import FFmpegWriter, open_capture
 
 
 @dataclass
@@ -37,12 +30,66 @@ class RunStats:
     output: str
 
 
+class _Prefetcher:
+    """Read and decode ahead in a thread, so decode overlaps with the model."""
+
+    def __init__(self, capture: cv2.VideoCapture, size: int, stride: int = 1) -> None:
+        self._capture = capture
+        self._size = max(1, int(size))
+        self._stride = max(1, int(stride))
+        self._queue: queue.Queue[list[np.ndarray]] = queue.Queue(maxsize=2)
+        self._stop = threading.Event()
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._read, daemon=True)
+
+    def start(self) -> _Prefetcher:
+        self._thread.start()
+        return self
+
+    def _read(self) -> None:
+        index = 0
+        while not self._stop.is_set():
+            batch: list[np.ndarray] = []
+            while len(batch) < self._size:
+                ok, frame = self._capture.read()
+                if not ok:
+                    break
+                if self._stride > 1 and index % self._stride:
+                    index += 1
+                    continue
+                index += 1
+                batch.append(frame)
+            if not batch:
+                break
+            while not self._stop.is_set():
+                try:
+                    self._queue.put(batch, timeout=0.2)
+                    break
+                except queue.Full:
+                    continue
+        self._done.set()
+
+    def __iter__(self) -> Iterator[list[np.ndarray]]:
+        while True:
+            try:
+                batch = self._queue.get(timeout=0.2)
+            except queue.Empty:
+                if self._done.is_set() and self._queue.empty():
+                    return
+                continue
+            if not batch:
+                return
+            yield batch
+
+    def close(self) -> None:
+        self._stop.set()
+
+
 class BasketballPipeline:
     """Runs the full stack on a video file."""
 
     def __init__(self, config: PipelineConfig) -> None:
         self.config = config.validated()
-        self.detector = Detector(confidence=config.confidence)
 
     def run(
         self,
@@ -52,7 +99,7 @@ class BasketballPipeline:
         progress: Callable[[float], None] | None = None,
     ) -> RunStats:
         source = str(source)
-        capture = cv2.VideoCapture(source)
+        capture = open_capture(source)
         if not capture.isOpened():
             raise FileNotFoundError(f"cannot open video: {source}")
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -63,121 +110,53 @@ class BasketballPipeline:
             capture.release()
             raise ValueError(f"video has no usable frames: {source}")
 
-        from .tracker import PlayerTracker
-
-        tracker = PlayerTracker(frame_rate=round(fps))
-        teams = TeamClassifier(warmup_frames=self.config.team_warmup_frames)
-        minimap = None
-        if calibration is not None and self.config.minimap:
-            minimap = CourtMinimap(
-                width=self.config.minimap_width,
-                height=self.config.minimap_height,
-                trail_length=self.config.trail_length,
-            )
-
+        analyzer = FrameAnalyzer(self.config, calibration, frame_rate=fps)
+        stride = self.config.stride
         output = str(output)
         Path(output).parent.mkdir(parents=True, exist_ok=True)
         start = time.perf_counter()
-        frame_index = 0
-        team_labels: list[int] = []
-        on_court = 0
-        player_total = 0
+        expected = max(1, total // stride) if total else 0
+        limit = self.config.max_frames
 
-        out_height = height + (minimap.height if minimap is not None else 0)
-        with FFmpegWriter(output, width, out_height, fps) as writer:
-            while True:
-                ok, frame = capture.read()
-                if not ok:
-                    break
-                if self.config.max_frames is not None and frame_index >= self.config.max_frames:
-                    break
+        out_height = height
+        if analyzer.minimap is not None:
+            out_height += analyzer.minimap.height
 
-                players, ball = self.detector.detect(frame)
-                if calibration is not None:
-                    players = players[on_court_mask(players.xyxy, calibration)]
-                else:
-                    players = players[plausible_person_mask(players.xyxy)]
-                teams.observe(frame, players)
-                tracked = tracker.update(players)
-                if tracked.tracker_id is not None:
-                    tracked = tracked[tracked.tracker_id >= 0]
-                labels = teams.predict(frame, tracked)
-                team_labels.extend(int(v) for v in labels if v >= 0)
+        def elapsed_fps() -> float:
+            return (analyzer.frames + 1) / max(1e-6, time.perf_counter() - start)
 
-                if (
-                    not teams.ready
-                    and frame_index >= self.config.team_warmup_frames
-                    and self.config.team_warmup_frames > 0
-                ):
-                    teams.fit()
+        def tick() -> None:
+            if progress is not None and expected:
+                progress(min(1.0, analyzer.frames / expected), desc="Analysing frames")
 
-                draw_players(frame, tracked, labels)
-                draw_ball(frame, ball)
+        batch_size = min(self.config.batch, analyzer.detector.batch_size)
+        prefetcher = _Prefetcher(capture, batch_size, stride)
+        try:
+            with FFmpegWriter(
+                output, width, out_height, fps / stride, preset=self.config.encoder_preset
+            ) as writer:
+                prefetcher.start()
+                for batch in prefetcher:
+                    detections = analyzer.detector.detect_batch(batch)
+                    for frame, found in zip(batch, detections):
+                        if limit is not None and analyzer.frames >= limit:
+                            break
+                        writer.write(analyzer.process(frame, elapsed_fps(), found))
+                        tick()
+                    if limit is not None and analyzer.frames >= limit:
+                        break
+        finally:
+            prefetcher.close()
+            capture.release()
 
-                show_map = minimap is not None and calibration is not None
-                if show_map:
-                    spots: list[MapPlayer] = []
-                    for i, box in enumerate(tracked.xyxy):
-                        if not calibration.contains(foot_point(box)):
-                            continue
-                        x, y = clamp_to_court(*calibration.to_court(foot_point(box)))
-                        spots.append(
-                            MapPlayer(
-                                track_id=int(tracked.tracker_id[i])
-                                if tracked.tracker_id is not None
-                                else i,
-                                x=x,
-                                y=y,
-                                team=int(labels[i]) if i < len(labels) else -1,
-                            )
-                        )
-                    ball_spot = None
-                    if len(ball) and calibration.contains(foot_point(ball.xyxy[0])):
-                        candidate = clamp_to_court(*calibration.to_court(foot_point(ball.xyxy[0])))
-                        if any(
-                            np.hypot(candidate[0] - spot.x, candidate[1] - spot.y) < 3.0
-                            for spot in spots
-                        ):
-                            ball_spot = candidate
-                    on_court = len(spots)
-                else:
-                    on_court = len(tracked)
-                player_total += on_court
-
-                current_fps = (frame_index + 1) / max(1e-6, time.perf_counter() - start)
-                position = "on court" if calibration is not None else "in frame"
-                draw_hud(frame, frame_index, on_court, current_fps, position)
-                if show_map and minimap is not None and calibration is not None:
-                    frame_map = minimap.render(spots, ball_spot)
-                    team_a_now = int((labels == 0).sum())
-                    team_b_now = int((labels == 1).sum())
-                    output_frame = build_dashboard(
-                        frame,
-                        frame_map,
-                        on_court,
-                        team_a_now,
-                        team_b_now,
-                        frame_index,
-                        current_fps,
-                        position.upper(),
-                    )
-                else:
-                    output_frame = frame
-                writer.write(output_frame)
-                frame_index += 1
-                if progress is not None and total:
-                    progress(min(1.0, frame_index / total), desc="Analysing frames")
-
-        capture.release()
         seconds = time.perf_counter() - start
-        counts = count_teams(team_labels)
         return RunStats(
-            frames=frame_index,
+            frames=analyzer.frames,
             seconds=round(seconds, 2),
-            fps=round(frame_index / seconds, 1) if seconds else 0.0,
-            players=on_court,
-            players_mean=round(player_total / frame_index, 2) if frame_index else 0.0,
-            team_a=counts["team_a"],
-            team_b=counts["team_b"],
+            fps=round(analyzer.frames / seconds, 1) if seconds else 0.0,
+            players=analyzer.players,
+            players_mean=analyzer.players_mean,
+            team_a=analyzer.team_a,
+            team_b=analyzer.team_b,
             output=output,
         )

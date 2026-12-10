@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-frames", type=int, default=300, help="frames per clip (default: 300)")
     parser.add_argument("--confidence", type=float, default=0.35, help="detector threshold")
+    parser.add_argument(
+        "--stride",
+        type=int,
+        default=1,
+        help="analyse one frame in N (default: 1)",
+    )
     return parser
 
 
@@ -63,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
             confidence=args.confidence,
             max_frames=args.max_frames,
             minimap=calibration is not None,
+            stride=max(1, args.stride),
         )
     )
 

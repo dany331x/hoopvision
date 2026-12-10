@@ -1,4 +1,4 @@
-"""Video writers backed by FFmpeg."""
+"""Video capture and FFmpeg writers, for files and live streams."""
 
 from __future__ import annotations
 
@@ -32,19 +32,56 @@ def probe_size(path: str | Path) -> tuple[int, int]:
         capture.release()
 
 
-class FFmpegWriter:
-    """Stream BGR frames to an H.264 MP4 file."""
+def open_capture(source: str | int) -> cv2.VideoCapture:
+    """Open a file, an RTSP/HTTP stream, or a camera index with a one-frame buffer."""
+    target: str | int = source
+    if isinstance(source, str) and source.isdigit():
+        target = int(source)
+    capture = cv2.VideoCapture(target)
+    # Keep only the newest frame on live sources; a deep buffer adds latency.
+    try:
+        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except cv2.error:  # not every backend supports this property
+        pass
+    return capture
 
-    def __init__(self, path: str | Path, width: int, height: int, fps: float) -> None:
+
+def _stream_format(target: str) -> str | None:
+    lower = target.lower()
+    if lower.startswith(("rtmp://", "rtmps://")):
+        return "flv"
+    if lower.startswith(("srt://", "udp://")):
+        return "mpegts"
+    if lower.endswith(".m3u8"):
+        return "hls"
+    return None
+
+
+class FFmpegWriter:
+    """Stream BGR frames to H.264, either a file or a live URL."""
+
+    def __init__(
+        self,
+        path: str | Path,
+        width: int,
+        height: int,
+        fps: float,
+        preset: str = "ultrafast",
+        crf: int = 23,
+    ) -> None:
         if shutil.which("ffmpeg") is None:
             raise RuntimeError("ffmpeg is not on PATH. Install it and try again.")
         self.path = str(path)
         self.width = int(width)
         self.height = int(height)
         self.fps = float(fps)
+        self.preset = preset
+        self.crf = int(crf)
         self._proc: subprocess.Popen[bytes] | None = None
 
-    def __enter__(self) -> FFmpegWriter:  # noqa: PYI034
+    def _command(self) -> list[str]:
+        target = self.path
+        live = _stream_format(target)
         command = [
             "ffmpeg",
             "-hide_banner",
@@ -65,16 +102,21 @@ class FFmpegWriter:
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            self.preset,
             "-crf",
-            "23",
+            str(self.crf),
             "-pix_fmt",
             "yuv420p",
-            "-movflags",
-            "+faststart",
-            self.path,
         ]
-        self._proc = subprocess.Popen(command, stdin=subprocess.PIPE)
+        if live is None:
+            command += ["-movflags", "+faststart"]
+        else:
+            command += ["-f", live, "-tune", "zerolatency", "-g", str(max(1, round(self.fps)))]
+        command.append(target)
+        return command
+
+    def __enter__(self) -> FFmpegWriter:  # noqa: PYI034
+        self._proc = subprocess.Popen(self._command(), stdin=subprocess.PIPE)
         return self
 
     def write(self, frame: np.ndarray) -> None:
@@ -84,7 +126,7 @@ class FFmpegWriter:
             raise ValueError(
                 f"frame is {frame.shape[1]}x{frame.shape[0]}, expected {self.width}x{self.height}"
             )
-        self._proc.stdin.write(frame.astype(np.uint8).tobytes())
+        self._proc.stdin.write(np.ascontiguousarray(frame, dtype=np.uint8).tobytes())
 
     def __exit__(self, exc_type, exc, tb) -> None:
         if self._proc is None:

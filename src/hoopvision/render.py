@@ -1,4 +1,9 @@
-"""Frame annotation and minimap compositing."""
+"""Frame annotation and minimap compositing.
+
+The dashboard used to allocate a new 1280x1020 canvas and redraw every label
+on every frame. It now keeps one canvas and one pre-drawn band, so a frame
+only copies pixels and writes the five numbers that change.
+"""
 
 from __future__ import annotations
 
@@ -19,17 +24,24 @@ def draw_panel(
     size: tuple[int, int],
     alpha: float = 0.82,
 ) -> np.ndarray:
+    """Darken one rectangle in place. Only the rectangle is copied and blended."""
     x, y = origin
     w, h = size
-    overlay = frame.copy()
-    cv2.rectangle(overlay, (x, y), (x + w, y + h), HUD_BG, -1)
-    return cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
+    height, width = frame.shape[:2]
+    x2, y2 = min(width, x + w), min(height, y + h)
+    if x2 <= x or y2 <= y:
+        return frame
+    roi = frame[y:y2, x:x2]
+    overlay = roi.copy()
+    cv2.rectangle(overlay, (0, 0), (x2 - x, y2 - y), HUD_BG, -1)
+    cv2.addWeighted(overlay, alpha, roi, 1 - alpha, 0, dst=roi)
+    return frame
 
 
 def draw_hud(
     frame: np.ndarray, frame_index: int, players: int, fps: float, label: str = "on court"
 ) -> None:
-    frame[:] = draw_panel(frame, (16, 16), (300, 74), 0.62)
+    draw_panel(frame, (16, 16), (330, 74), 0.62)
     cv2.putText(frame, "HOOPVISION", (30, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.6, TEXT, 2, cv2.LINE_AA)
     cv2.putText(
         frame,
@@ -76,56 +88,112 @@ def draw_ball(frame: np.ndarray, ball: sv.Detections) -> None:
     cv2.circle(frame, (cx, cy), radius, (20, 120, 245), -1, cv2.LINE_AA)
 
 
-def build_dashboard(
-    frame: np.ndarray,
-    minimap: np.ndarray,
-    on_court: int,
-    team_a: int,
-    team_b: int,
-    frame_index: int,
-    fps: float,
-    position_label: str = "ON COURT",
-) -> np.ndarray:
-    """Place the video on top and a stats band with the map below."""
-    height, width = frame.shape[:2]
-    map_h, map_w = minimap.shape[:2]
-    canvas = np.zeros((height + map_h, width, 3), dtype=np.uint8)
-    canvas[:height] = frame
-    canvas[height:] = HUD_BG
-    canvas[height : height + map_h, 16 : 16 + map_w] = minimap
+class Dashboard:
+    """Fixed-size video plus stats band, drawn into one reused canvas."""
 
-    x = 16 + map_w + 36
-    y0 = height + 34
-    cv2.putText(
-        canvas, position_label, (x, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA
-    )
-    cv2.putText(canvas, str(on_court), (x, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, TEXT, 2, cv2.LINE_AA)
+    def __init__(self, video_width: int, video_height: int, map_width: int, map_height: int) -> None:
+        self.video_width = int(video_width)
+        self.video_height = int(video_height)
+        self.map_width = int(map_width)
+        self.map_height = int(map_height)
+        self.width = self.video_width
+        self.height = self.video_height + self.map_height
+        self.canvas = np.zeros((self.height, self.width, 3), dtype=np.uint8)
+        self._map_origin = (16, self.video_height)
+        self._stats_x = 16 + self.map_width + 36
+        self._stats_y = self.video_height + 34
+        self._band = self._build_band()
 
-    x2 = x + 120
-    cv2.putText(canvas, "TEAM A", (x2, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA)
-    cv2.putText(canvas, str(team_a), (x2, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, team_colour(0), 2, cv2.LINE_AA)
+    def _build_band(self) -> np.ndarray:
+        band = np.zeros((self.map_height, self.width, 3), dtype=np.uint8)
+        band[:] = HUD_BG
+        x, y0 = self._stats_x, 34
+        labels = (
+            ("TEAM A", 120),
+            ("TEAM B", 240),
+            ("FRAME", 370),
+            ("FPS", 490),
+        )
+        for text, offset in labels:
+            cv2.putText(
+                band,
+                text,
+                (x + offset, y0),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.42,
+                MUTED,
+                1,
+                cv2.LINE_AA,
+            )
+        cv2.putText(
+            band,
+            "RF-DETR Nano  ·  ByteTrack",
+            (x, self.map_height - 26),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.42,
+            MUTED,
+            1,
+            cv2.LINE_AA,
+        )
+        return band
 
-    x3 = x2 + 120
-    cv2.putText(canvas, "TEAM B", (x3, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA)
-    cv2.putText(canvas, str(team_b), (x3, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, team_colour(1), 2, cv2.LINE_AA)
-
-    x4 = x3 + 130
-    cv2.putText(canvas, "FRAME", (x4, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA)
-    cv2.putText(canvas, f"{frame_index:04d}", (x4, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 0.9, TEXT, 2, cv2.LINE_AA)
-
-    x5 = x4 + 120
-    cv2.putText(canvas, "FPS", (x5, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA)
-    cv2.putText(canvas, f"{fps:.0f}", (x5, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, TEXT, 2, cv2.LINE_AA)
-
-    footer = "RF-DETR Nano  ·  ByteTrack"
-    cv2.putText(
-        canvas,
-        footer,
-        (x, height + map_h - 26),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.42,
-        MUTED,
-        1,
-        cv2.LINE_AA,
-    )
-    return canvas
+    def compose(
+        self,
+        frame: np.ndarray,
+        minimap: np.ndarray | None,
+        on_court: int,
+        team_a: int,
+        team_b: int,
+        frame_index: int,
+        fps: float,
+        position_label: str = "ON COURT",
+    ) -> np.ndarray:
+        canvas = self.canvas
+        canvas[: self.video_height] = frame[: self.video_height, : self.video_width]
+        canvas[self.video_height :] = self._band
+        if minimap is not None:
+            x, y = self._map_origin
+            canvas[y : y + self.map_height, x : x + self.map_width] = minimap[
+                : self.map_height, : self.map_width
+            ]
+        x, y0 = self._stats_x, self._stats_y
+        cv2.putText(
+            canvas, position_label, (x, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA
+        )
+        cv2.putText(
+            canvas, str(on_court), (x, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, TEXT, 2, cv2.LINE_AA
+        )
+        cv2.putText(
+            canvas,
+            str(team_a),
+            (x + 120, y0 + 44),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.1,
+            team_colour(0),
+            2,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas,
+            str(team_b),
+            (x + 240, y0 + 44),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.1,
+            team_colour(1),
+            2,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas,
+            f"{frame_index:04d}",
+            (x + 370, y0 + 44),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.9,
+            TEXT,
+            2,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas, f"{fps:.0f}", (x + 490, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, TEXT, 2, cv2.LINE_AA
+        )
+        return canvas
