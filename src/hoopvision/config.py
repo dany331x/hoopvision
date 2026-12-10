@@ -10,11 +10,10 @@ class PipelineConfig:
     """Settings that control detection, tracking, and rendering."""
 
     confidence: float = 0.35
-    device: str = "auto"
     minimap: bool = True
     max_frames: int | None = None
-    team_warmup_frames: int = 60
-    trail_length: int = 20
+    team_warmup_frames: int = 30
+    trail_length: int = 12
     minimap_width: int = 460
     minimap_height: int = 300
 

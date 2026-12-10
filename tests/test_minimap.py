@@ -13,12 +13,19 @@ def test_trails_are_kept_per_track():
     minimap = CourtMinimap(width=460, height=300, trail_length=4)
     for step in range(6):
         minimap.render([MapPlayer(3, 20.0 + step * 0.2, 7.5, 1)], None)
-    assert len(minimap.state.trails[3]) == 4
+    assert len(minimap.trails[3]) == 4
 
 
-def test_missing_track_is_pruned():
+def test_track_survives_a_short_miss():
     minimap = CourtMinimap(width=460, height=300)
     minimap.render([MapPlayer(1, 20.0, 7.5, 0)], None)
-    assert 1 in minimap.state.trails
     minimap.render([], None)
-    assert 1 not in minimap.state.trails
+    assert 1 in minimap.trails
+
+
+def test_track_is_pruned_after_grace():
+    minimap = CourtMinimap(width=460, height=300, trail_grace=2)
+    minimap.render([MapPlayer(1, 20.0, 7.5, 0)], None)
+    for _ in range(3):
+        minimap.render([], None)
+    assert 1 not in minimap.trails

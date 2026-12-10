@@ -6,7 +6,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import cv2
 import numpy as np
+
+
+def probe_fps(path: str | Path) -> float:
+    """Read a video's frame rate, falling back to 30 for unusual files."""
+    capture = cv2.VideoCapture(str(path))
+    try:
+        fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+    finally:
+        capture.release()
+    return fps if fps > 0 else 30.0
 
 
 class FFmpegWriter:

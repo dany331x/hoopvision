@@ -9,8 +9,8 @@ no labels to annotate.
 
 ![HoopVision demo](assets/demo.gif)
 
-*Sample clip: 17 s, 1280×720. The bottom band shows the tactical map for the
-visible half court and live counts. Still frame: [assets/poster.jpg](assets/poster.jpg).*
+*Sample clip: 17 s, 1280×720. The bottom band shows the tactical map and live
+counts. Still frame: [assets/poster.jpg](assets/poster.jpg).*
 
 ## What it does
 
@@ -22,8 +22,7 @@ visible half court and live counts. Still frame: [assets/poster.jpg](assets/post
   through short occlusions.
 - **Teams** — torso colours in CIELAB, split with 2-means. No uniform labels.
 - **Tactical map** — the calibration projects feet into court metres (FIBA
-  28 × 15 m). The map shows the full court, the observed half highlighted,
-  player dots, IDs, and short trails.
+  28 × 15 m). The map shows the full court, player dots, IDs, and short trails.
 - **Dashboard** — a 1280 × 1020 MP4 with the clip on top and the map plus live
   counts below. Written with FFmpeg and H.264.
 
@@ -35,8 +34,8 @@ Run on the bundled clip (509 frames, 1280×720, 30 fps) on an **NVIDIA RTX 4060
 | Metric | Result |
 | --- | --- |
 | Frames processed | 509 |
-| Time | 15.4 s |
-| End-to-end speed (detect + track + teams + render + encode) | **33 fps** |
+| Time | 13.7 s |
+| End-to-end speed (detect + track + teams + render + encode) | **37 fps** |
 | Detector | RF-DETR Nano, FP32 PyTorch |
 | Output | 1280 × 1020 H.264 |
 
@@ -54,6 +53,8 @@ into `~/.cache/roboflow/models`.
 git clone https://github.com/dany331x/hoopvision.git
 cd hoopvision
 uv venv --python 3.11
+# Tested GPU build (CUDA 12.4). Skip this line for CPU, which is much slower.
+uv pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 uv pip install -e .
 ```
 
@@ -72,7 +73,8 @@ python -m hoopvision.app
 ```
 
 The bundled clip uses its floor calibration. Uploaded clips run detection and
-tracking only, because a map needs a calibration for that camera.
+tracking only, because a map needs a calibration for that camera; their count is
+reported as players in frame, not on court.
 
 Useful flags:
 
@@ -122,8 +124,9 @@ represent, in metres:
 ```json
 {
   "name": "my-camera",
-  "image_points": [[470, 480], [470, 415], [470, 615], [1000, 420], [1040, 630]],
-  "court_points": [[14.0, 7.5], [14.0, 15.0], [14.0, 0.0], [28.0, 15.0], [28.0, 0.0]]
+  "image_points": [[600, 510], [890, 494], [1050, 418], [1150, 650]],
+  "court_points": [[14.0, 7.5], [22.2, 7.5], [28.0, 15.0], [28.0, 0.0]],
+  "floor_polygon": [[0, 408], [1280, 408], [1280, 652], [0, 652]]
 }
 ```
 
@@ -131,12 +134,15 @@ represent, in metres:
 - `court_points` are the same landmarks in court metres. `x` runs from 0 at the
   left baseline to 28 at the right baseline. `y` runs from 0 at the near
   sideline to 15 at the far sideline.
-- Four points are the minimum. Five or more points are averaged, which reduces
-  the effect of a single sloppy click.
+- Four points are the minimum. More points reduce the effect of a single sloppy
+  click.
+- `floor_polygon` is optional. It is the visible floor in pixels and rejects the
+  bench, the scorer table, and the stands before tracking.
 
-The bundled file uses the centre circle, the free-throw circle, and both ends of
-the visible baseline. Any fixed camera works; a panning camera needs one
-calibration per shot, which this version does not do.
+The bundled file uses the centre circle, the free-throw circle, and the two
+corners of the visible baseline. It is hand-measured, so expect about one to two
+metres of error away from those anchors. Any fixed camera works; a panning camera
+needs one calibration per shot, which this version does not do.
 
 ## Project layout
 
@@ -172,22 +178,23 @@ one second.
 ## Limits
 
 - The calibration is per camera and made by hand. A wrong point moves the whole
-  map.
+  map, and even a careful calibration is approximate (about one to two metres).
 - Jersey colour clustering splits two kits. Referees in dark shirts often join
   the dark team, and similar kits can swap labels.
 - Detection misses happen in crowds and when players overlap. The ball is small,
   so ball detections are intermittent; false positives are filtered by size and
   by distance to the nearest player.
-- The map shows the full court, but only the calibrated, visible area receives
-  dots.
+- The map draws the full court. Dots are clamped to its rectangle, so a bad
+  calibration pulls them against an edge.
 - No pose, jersey OCR, possession, or shot detection yet.
 
 ## License and credits
 
-Code and project assets: [Apache License 2.0](LICENSE).
+Source code: [Apache License 2.0](LICENSE).
 
 The sample clip is **CC BY-SA 3.0**, by LauraHale, from Wikimedia Commons. It is
-trimmed and re-encoded; the demo GIF is an adaptation. See
+trimmed and re-encoded. `assets/demo.gif` and `assets/poster.jpg` are adaptations
+of that clip, so they are **CC BY-SA 3.0** as well, not Apache. See
 [data/ATTRIBUTION.md](data/ATTRIBUTION.md).
 
 - [RF-DETR](https://github.com/roboflow/rf-detr) — detector and weights (Apache 2.0).

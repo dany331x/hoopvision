@@ -8,8 +8,8 @@
 - **License:** CC BY-SA 3.0 — https://creativecommons.org/licenses/by-sa/3.0/
 
 Changes: the clip is cut to 4–21 seconds and re-encoded as H.264/MP4. No other
-edits. The annotated demo video and the README GIF are adaptations of this clip,
-so they stay under CC BY-SA 3.0.
+edits. The annotated demo video, `assets/demo.gif`, and `assets/poster.jpg` are
+adaptations of this clip, so they stay under CC BY-SA 3.0.
 
-The source code and the project assets created for it are licensed under the
-Apache License 2.0. The sample clip keeps its own license.
+The source code is licensed under the Apache License 2.0. The sample clip and
+the demo images keep their own CC BY-SA 3.0 license.

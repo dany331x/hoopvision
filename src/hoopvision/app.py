@@ -10,6 +10,7 @@ import gradio as gr
 from .config import PipelineConfig
 from .court import CourtCalibration
 from .pipeline import BasketballPipeline
+from .video import probe_fps
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_VIDEO = ROOT / "data" / "sample_canberra.mp4"
@@ -27,14 +28,14 @@ def analyze(
     source = Path(video_path) if video_path else SAMPLE_VIDEO
     if not source.is_file():
         return None, f"Sample clip is missing at `{source}`."
-    bundle = source == SAMPLE_VIDEO
+    bundle = source.resolve() == SAMPLE_VIDEO.resolve()
     calibration = CourtCalibration.from_file(SAMPLE_CALIBRATION) if bundle else None
     config = PipelineConfig(
         confidence=float(confidence),
         minimap=calibration is not None,
-        max_frames=max(1, int(seconds * 30)),
+        max_frames=max(1, round(seconds * probe_fps(source))),
     )
-    RUNS.mkdir(exist_ok=True)
+    RUNS.mkdir(parents=True, exist_ok=True)
     target = RUNS / f"demo_{int(time.time())}.mp4"
     try:
         stats = BasketballPipeline(config).run(
@@ -43,10 +44,11 @@ def analyze(
     except Exception as error:  # noqa: BLE001 - show the message in the UI
         return None, f"Analysis failed: {error}"
     scope = "with the bundled court calibration" if calibration else "without a court calibration"
+    where = "on court" if calibration else "in frame"
     report = (
         f"**{stats.frames} frames** in **{stats.seconds:.1f}s** "
         f"({stats.fps:.1f} fps) {scope}.\n\n"
-        f"Players on court at the last frame: **{stats.players}**. "
+        f"Players {where} at the last frame: **{stats.players}**. "
         f"Team A samples: {stats.team_a} · Team B samples: {stats.team_b}."
     )
     return str(target), report

@@ -26,12 +26,14 @@ def draw_panel(
     return cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
 
 
-def draw_hud(frame: np.ndarray, frame_index: int, players: int, fps: float) -> None:
+def draw_hud(
+    frame: np.ndarray, frame_index: int, players: int, fps: float, label: str = "on court"
+) -> None:
     frame[:] = draw_panel(frame, (16, 16), (300, 74), 0.62)
     cv2.putText(frame, "HOOPVISION", (30, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.6, TEXT, 2, cv2.LINE_AA)
     cv2.putText(
         frame,
-        f"frame {frame_index:04d}   on court {players}   {fps:4.1f} fps",
+        f"frame {frame_index:04d}   {label} {players}   {fps:4.1f} fps",
         (30, 70),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.45,
@@ -68,9 +70,6 @@ def draw_ball(frame: np.ndarray, ball: sv.Detections) -> None:
         return
     x1, y1, x2, y2 = (float(v) for v in ball.xyxy[0])
     width, height = x2 - x1, y2 - y1
-    # Tiny ball boxes are real; large ones are usually shirt numbers or logos.
-    if not 3 <= max(width, height) <= 60:
-        return
     cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
     radius = int(min(10, max(4, max(width, height) / 2)))
     cv2.circle(frame, (cx, cy), radius + 2, (255, 255, 255), 1, cv2.LINE_AA)
@@ -85,6 +84,7 @@ def build_dashboard(
     team_b: int,
     frame_index: int,
     fps: float,
+    position_label: str = "ON COURT",
 ) -> np.ndarray:
     """Place the video on top and a stats band with the map below."""
     height, width = frame.shape[:2]
@@ -96,7 +96,9 @@ def build_dashboard(
 
     x = 16 + map_w + 36
     y0 = height + 34
-    cv2.putText(canvas, "ON COURT", (x, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA)
+    cv2.putText(
+        canvas, position_label, (x, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA
+    )
     cv2.putText(canvas, str(on_court), (x, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, TEXT, 2, cv2.LINE_AA)
 
     x2 = x + 120
@@ -115,7 +117,7 @@ def build_dashboard(
     cv2.putText(canvas, "FPS", (x5, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.42, MUTED, 1, cv2.LINE_AA)
     cv2.putText(canvas, f"{fps:.0f}", (x5, y0 + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.1, TEXT, 2, cv2.LINE_AA)
 
-    footer = "RF-DETR Nano  ·  ByteTrack  ·  calibrated floor"
+    footer = "RF-DETR Nano  ·  ByteTrack"
     cv2.putText(
         canvas,
         footer,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -33,15 +33,16 @@ class MapPlayer:
     team: int
 
 
-@dataclass
-class MinimapState:
-    trails: dict[int, deque[tuple[float, float]]] = field(default_factory=dict)
-
-
 class CourtMinimap:
     """Draws a full court and the projected player positions."""
 
-    def __init__(self, width: int = 460, height: int = 300, trail_length: int = 20) -> None:
+    def __init__(
+        self,
+        width: int = 460,
+        height: int = 300,
+        trail_length: int = 20,
+        trail_grace: int = 6,
+    ) -> None:
         self.width = int(width)
         self.height = int(height)
         self.header = 34
@@ -51,8 +52,12 @@ class CourtMinimap:
         self._pad = 10 * self.supersample
         self._sx = (self._canvas_w - 2 * self._pad) / COURT_LENGTH
         self._sy = (self._canvas_h - 2 * self._pad) / COURT_WIDTH
-        self.state = MinimapState()
+        self.trails: dict[int, deque[tuple[float, float]]] = {}
+        self._teams: dict[int, int] = {}
+        self._last_seen: dict[int, int] = {}
+        self._frame = 0
         self._trail_length = trail_length
+        self._trail_grace = trail_grace
         self._background = self._build_background()
 
     # ------------------------------------------------------------------ geometry
@@ -87,8 +92,6 @@ class CourtMinimap:
         )
         for right in (True, False):
             self._draw_end(canvas, right)
-        split = self._px(COURT_LENGTH / 2, 0)[0]
-        canvas[:, :split] = (canvas[:, :split] * 0.55).astype(np.uint8)
         return canvas
 
     def _draw_end(self, canvas: np.ndarray, right: bool) -> None:
@@ -148,15 +151,17 @@ class CourtMinimap:
     # ------------------------------------------------------------------ drawing
     def render(self, players: list[MapPlayer], ball: tuple[float, float] | None) -> np.ndarray:
         canvas = self._background.copy()
-        seen: set[int] = set()
+        self._frame += 1
         for player in players:
-            seen.add(player.track_id)
-            trail = self.state.trails.setdefault(
-                player.track_id, deque(maxlen=self._trail_length)
-            )
+            trail = self.trails.setdefault(player.track_id, deque(maxlen=self._trail_length))
             trail.append((player.x, player.y))
+            self._teams[player.track_id] = player.team
+            self._last_seen[player.track_id] = self._frame
+
+        # Keep a trail for a few missed frames, so short occlusions do not erase it.
+        for track_id, trail in self.trails.items():
             if len(trail) > 1:
-                faded = tuple(int(c * 0.55) for c in team_colour(player.team))
+                faded = tuple(int(c * 0.55) for c in team_colour(self._teams.get(track_id, -1)))
                 cv2.polylines(
                     canvas,
                     [self._pts(list(trail))],
@@ -165,6 +170,8 @@ class CourtMinimap:
                     max(1, self.supersample),
                     cv2.LINE_AA,
                 )
+
+        for player in players:
             centre = self._px(player.x, player.y)
             radius = 5 * self.supersample
             cv2.circle(canvas, centre, radius, team_colour(player.team), -1, cv2.LINE_AA)
@@ -183,10 +190,11 @@ class CourtMinimap:
             cv2.circle(
                 canvas, self._px(ball[0], ball[1]), 4 * self.supersample, (20, 120, 245), -1
             )
-        for track_id in list(self.state.trails):
-            if track_id not in seen:
-                self.state.trails[track_id].clear()
-                del self.state.trails[track_id]
+        for track_id in list(self.trails):
+            if self._frame - self._last_seen.get(track_id, 0) > self._trail_grace:
+                del self.trails[track_id]
+                self._teams.pop(track_id, None)
+                self._last_seen.pop(track_id, None)
 
         panel = cv2.resize(
             canvas, (self.width, self.height - self.header), interpolation=cv2.INTER_AREA

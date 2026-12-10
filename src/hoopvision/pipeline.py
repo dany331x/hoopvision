@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from .config import PipelineConfig
-from .court import CourtCalibration, clamp_to_court, foot_point, on_court_mask
+from .court import (
+    CourtCalibration,
+    clamp_to_court,
+    foot_point,
+    on_court_mask,
+    plausible_person_mask,
+)
 from .detector import Detector
 from .minimap import CourtMinimap, MapPlayer
 from .render import build_dashboard, draw_ball, draw_hud, draw_players
@@ -28,9 +34,6 @@ class RunStats:
     team_a: int
     team_b: int
     output: str
-
-    def as_dict(self) -> dict:
-        return asdict(self)
 
 
 class BasketballPipeline:
@@ -90,6 +93,8 @@ class BasketballPipeline:
                 players, ball = self.detector.detect(frame)
                 if calibration is not None:
                     players = players[on_court_mask(players.xyxy, calibration)]
+                else:
+                    players = players[plausible_person_mask(players.xyxy)]
                 teams.observe(frame, players)
                 tracked = tracker.update(players)
                 if tracked.tracker_id is not None:
@@ -137,7 +142,8 @@ class BasketballPipeline:
                     on_court = len(tracked)
 
                 current_fps = (frame_index + 1) / max(1e-6, time.perf_counter() - start)
-                draw_hud(frame, frame_index, on_court, current_fps)
+                position = "on court" if calibration is not None else "in frame"
+                draw_hud(frame, frame_index, on_court, current_fps, position)
                 if show_map and minimap is not None and calibration is not None:
                     frame_map = minimap.render(spots, ball_spot)
                     team_a_now = int((labels == 0).sum())
@@ -150,6 +156,7 @@ class BasketballPipeline:
                         team_b_now,
                         frame_index,
                         current_fps,
+                        position.upper(),
                     )
                 else:
                     output_frame = frame
