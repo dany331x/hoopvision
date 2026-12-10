@@ -10,8 +10,8 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..net import FetchError
 from . import kalshi, polymarket
-from .http import FetchError
 from .match import annotate_all
 from .models import Event
 from .scanner import Signal, basket_signals, cross_signals, price_gaps

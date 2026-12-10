@@ -1,19 +1,20 @@
 # HoopVision
 
-**Basketball video → player tracking → tactical court map → live stream → market check.**
+**Basketball video → player tracking → tactical court map → live stream → market and play checks.**
 
 HoopVision reads a broadcast clip or a live stream, finds the players and the
 ball, gives every player a stable ID, splits the two teams by jersey colour, and
 draws a top-down court map with trails. It runs on public COCO weights: no
 dataset, no API key, no labels to annotate.
 
-The same project also scans Polymarket and Kalshi for price inconsistencies on
-NBA markets, with the venue fees taken into account.
+The same project also checks Polymarket and Kalshi prices on NBA markets, and
+reads NBA play-by-play to show the shot actions that a team repeats.
 
 ![HoopVision demo](assets/demo.gif)
 
-*Sample clip: 17 s, 1280×720. The bottom band shows the tactical map and live
-counts. Still frame: [assets/poster.jpg](assets/poster.jpg).*
+*The GIF shows 6 s of the 1280 × 1020 dashboard, made from the 17 s sample clip
+(1280 × 720). The bottom band shows the tactical map and live counts. Still
+frame: [assets/poster.jpg](assets/poster.jpg).*
 
 ## What it does
 
@@ -33,6 +34,8 @@ counts. Still frame: [assets/poster.jpg](assets/poster.jpg).*
   and a JSON-lines log of court positions.
 - **Market check** — public Polymarket and Kalshi quotes, matched by team,
   market type, and season, then tested for baskets and cross-venue pairs.
+- **Play habits** — public ESPN play-by-play shows each team's repeated shot
+  actions, its opening shot, and its first shot after a timeout.
 
 ## Measured result
 
@@ -69,6 +72,13 @@ detection, tracking, team colours, and encoding, not the map.
 
 Live mode on the sample clip reached **about 29 fps with 19 ms median latency**
 (23 ms p95) while recording a 1280 × 1020 MP4 and logging court positions.
+
+A play-habit scan on 10 December 2026 read the last 10 games of all 30 teams
+(2026-27, 300 team-games) and found a named signature action for every team.
+The steadiest were the pull-up jumper of Brooklyn (8.5 per game, CV 0.19)
+and of Memphis, Sacramento, and Utah (score 0.80). Detroit's driving layup was
+the steadiest non-jumper (6.3 per game, 0.21). Boston opened with a jumper in 8
+of 10 games, and 35 of its 39 first shots after a timeout were jumpers.
 
 ## Quickstart
 
@@ -160,6 +170,43 @@ The tool reports the closest misses so a quiet scan is visible, not silent.
 `--watch 30` rescans every 30 seconds, `--json` writes the full result, and
 `--all` scans every open market instead of the NBA tag.
 
+## Play habits
+
+```bash
+hoopvision-plays --team BOS --games 10
+hoopvision-plays --all --games 8 --json runs/plays.json
+```
+
+The scan reads completed regular-season games for the current ESPN season. For
+each team it counts:
+
+- **Habits** — every shot action (pull-up jumper, driving layup, step-back
+  jumper, and so on) in every game. `per game` is the mean. `CV` is the spread
+  between games (standard deviation ÷ mean); lower is steadier. `score` is
+  presence × (1 − CV), from 0 to 1.
+- **Opening shot** — the team's first shot of each game, by family.
+- **After timeout** — the first shot after the team's own timeout, when that
+  team takes the first shot. It is a first-shot proxy for an after-timeout
+  play, not a recording of the called set.
+
+A named action is the **signature** when it averages at least twice per game
+and appears in 80% of the games, and it is not the generic `Jump Shot`,
+`Layup Shot`, or `Dunk Shot`. When no named action qualifies, the most stable
+generic action is the fallback. The score ranks stability, not quality: a bad
+shot can be a steady habit. `3PA%` and `rim%` are shares of shot attempts, not
+shooting percentages.
+
+`--games` needs at least 3 games (default 10). `--team` takes an abbreviation,
+a name, or an ESPN id. `--all` scans the 30 teams, `--jobs` sets the parallel
+teams, `--season 2027` sets the season year, and `--json` writes the full
+result. The text output also lists the top habits, the opening-shot mix, and
+the after-timeout mix for one team.
+
+The data comes from the public ESPN teams, schedule, and summary endpoints. No
+key is needed. The scan reads shot type text, so it cannot see picks, cuts, or
+defensive coverages. A 10-game sample is small, and the after-timeout sample is
+smaller.
+
 ## Flags
 
 ```text
@@ -247,7 +294,12 @@ src/hoopvision/
   detector.py     RF-DETR wrapper, FP16, batch, shared model
   live.py         live reader, MJPEG viewer, recording, JSONL
   minimap.py      court drawing, dots, trails
+  net.py          public JSON client
   pipeline.py     frame loop, decode thread, output
+  plays/
+    cli.py        entry point
+    espn.py       teams, schedule, play-by-play
+    habits.py     shot parsing, scores, output
   render.py       boxes, ball, HUD, dashboard
   teams.py        jersey colour clustering
   tracker.py      ByteTrack wrapper
@@ -259,7 +311,7 @@ src/hoopvision/
     match.py      team, market type, and season matching
     scanner.py    baskets, cross-venue pairs, price gaps
     cli.py        hoopvision-markets entry point
-tests/            unit tests for geometry, teams, map, config, batch, markets
+tests/            unit tests for geometry, teams, map, config, batch, markets, plays
 data/             sample clip, calibration, attribution
 assets/           demo GIF and poster
 ```
@@ -272,9 +324,9 @@ ruff check src tests
 ```
 
 The tests cover the homography, the floor filter, team clustering, the minimap,
-config validation, the batch runner, market parsing, fees, matching, and the
-arbitrage logic. They do not download model weights or call a live API, so they
-run in about one second.
+config validation, the batch runner, market parsing, fees, matching, the
+arbitrage logic, and play parsing and habits. They do not download model
+weights or call a live API, so they run in about one second.
 
 To check a folder of games in one pass, run the batch entry point. It processes
 each clip, prints one line per clip, and writes `runs/batch/report.json`:
@@ -306,6 +358,9 @@ batch then draws the map and dashboard as well as the tracking boxes.
   does not model void or cancellation rules. Fees are estimates, and a real edge
   needs checks against the live schedule. It is a research tool, not financial
   advice.
+- Play habits use shot type text from ESPN. They do not see picks, cuts, or
+  defensive coverages. The after-timeout sample is small, and a habit score
+  describes past games; it is not a prediction.
 
 ## License and credits
 
@@ -320,3 +375,5 @@ of that clip, so they are **CC BY-SA 3.0** as well, not Apache. See
 - [ByteTrack](https://github.com/FoundationVision/ByteTrack) — tracking method.
   The runnable implementation comes from the `trackers` package.
 - [OpenCV](https://opencv.org/) — geometry and drawing.
+- [ESPN](https://www.espn.com/nba/) — public scoreboard and play-by-play data
+  for the play-habit scan.

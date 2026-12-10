@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .http import get_json
+from ..net import get_json
 from .models import Event, Market
 
 BASE = "https://api.elections.kalshi.com/trade-api/v2"

@@ -1,4 +1,4 @@
-"""Small JSON client for the public market APIs."""
+"""Small JSON client for the public data sources."""
 
 from __future__ import annotations
 
@@ -9,17 +9,17 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-USER_AGENT = "hoopvision-markets/0.1 (+https://github.com/dany331x/hoopvision)"
+USER_AGENT = "hoopvision/0.1 (+https://github.com/dany331x/hoopvision)"
 
 
 class FetchError(RuntimeError):
-    """A market API did not answer with JSON."""
+    """A public API did not answer with JSON."""
 
 
 def get_json(
     url: str,
     params: dict[str, Any] | None = None,
-    timeout: float = 20.0,
+    timeout: float = 25.0,
     retries: int = 2,
 ) -> Any:
     target = url

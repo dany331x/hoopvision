@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .http import get_json
+from ..net import get_json
 from .models import Event, Market
 
 BASE = "https://gamma-api.polymarket.com"

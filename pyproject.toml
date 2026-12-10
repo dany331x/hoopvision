@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "hoopvision"
 version = "0.1.0"
-description = "Basketball video to tactical map and live stream: RF-DETR detection, ByteTrack tracking, a 2D court minimap, and a Polymarket/Kalshi price check."
+description = "Basketball video to tactical map and live stream, with RF-DETR, ByteTrack, a 2D court minimap, and NBA play-habit and Polymarket/Kalshi checks."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 authors = [{ name = "dany331x" }]
-keywords = ["computer-vision", "basketball", "object-detection", "tracking", "sports-analytics", "prediction-markets"]
+keywords = ["computer-vision", "basketball", "object-detection", "tracking", "sports-analytics", "prediction-markets", "play-by-play"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: Apache Software License",
@@ -34,6 +34,7 @@ hoopvision-batch = "hoopvision.batch:main"
 hoopvision-demo = "hoopvision.app:main"
 hoopvision-live = "hoopvision.live:main"
 hoopvision-markets = "hoopvision.markets.cli:main"
+hoopvision-plays = "hoopvision.plays.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hoopvision"]
