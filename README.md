@@ -10,7 +10,7 @@ no labels to annotate.
 ![HoopVision demo](assets/demo.gif)
 
 *Sample clip: 17 s, 1280×720. The bottom band shows the tactical map for the
-visible half court and live counts.*
+visible half court and live counts. Still frame: [assets/poster.jpg](assets/poster.jpg).*
 
 ## What it does
 
