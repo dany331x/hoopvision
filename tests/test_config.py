@@ -1,0 +1,19 @@
+import pytest
+
+from hoopvision.config import PipelineConfig
+
+
+def test_defaults_are_valid():
+    config = PipelineConfig().validated()
+    assert config.confidence == 0.35
+
+
+@pytest.mark.parametrize("confidence", [0.0, 1.0, -0.2, 1.4])
+def test_bad_confidence(confidence):
+    with pytest.raises(ValueError):
+        PipelineConfig(confidence=confidence).validated()
+
+
+def test_bad_max_frames():
+    with pytest.raises(ValueError):
+        PipelineConfig(max_frames=0).validated()

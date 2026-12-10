@@ -1,0 +1,6 @@
+{
+  "name": "canberra-ais-2011",
+  "notes": "Five floor landmarks: centre circle, free-throw circle, hoop base and two baseline corners. Values are image pixels for 1280x720.",
+  "image_points": [[470, 480], [470, 415], [470, 615], [1000, 420], [1040, 630]],
+  "court_points": [[14.0, 7.5], [14.0, 15.0], [14.0, 0.0], [28.0, 15.0], [28.0, 0.0]]
+}
